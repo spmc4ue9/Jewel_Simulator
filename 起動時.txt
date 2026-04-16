@@ -1,0 +1,2 @@
+cd C:\Games\my-vite-app
+npm run dev
