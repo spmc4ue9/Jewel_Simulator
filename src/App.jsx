@@ -278,6 +278,11 @@ function getGariCountKey(tile) {
   return null;
 }
 
+function normalizeSprintBase(baseTile, detailRule) {
+  if (detailRule === "thirteen_sprint" && isFlowerTileBase(baseTile)) return "flower";
+  return baseTile;
+}
+
 function getStandardTileSortKey(tile) {
   const base = normalizeTile(tile);
   const honorOrder = {
@@ -529,10 +534,10 @@ function getMaxTileCopies(baseTile) {
   return isFlowerTileBase(baseTile) ? 1 : 4;
 }
 
-function buildBaseCounts(tiles) {
+function buildBaseCounts(tiles, detailRule = "normal") {
   const counts = new Map();
   for (const tile of tiles) {
-    const base = normalizeTile(tile);
+    const base = normalizeSprintBase(normalizeTile(tile), detailRule);
     counts.set(base, (counts.get(base) ?? 0) + 1);
   }
   return counts;
@@ -688,7 +693,11 @@ function isBigFourWindsWinning(tiles, mode, detailRule) {
 }
 
 function hasNoTaatsuOrMentsu(tiles, mode, detailRule, allowSinglePair) {
-  const bases = tiles.map((tile) => normalizeTile(tile));
+  const bases = tiles.map((tile) => {
+    const base = normalizeTile(tile);
+    if (detailRule === "thirteen_sprint" && isFlowerTileBase(base)) return "flower";
+    return base;
+  });
   const counts = new Map();
   for (const base of bases) counts.set(base, (counts.get(base) ?? 0) + 1);
 
@@ -795,15 +804,19 @@ function sortTileListForDisplay(tiles, sortMode, mode) {
 
 function computeWaitTilesForRule(baseTiles, mode, detailRule, sortMode = "standard") {
   const candidateTiles = getCandidateTilesForRule(mode, detailRule);
-  const baseCounts = buildBaseCounts(baseTiles);
+  const baseCounts = buildBaseCounts(baseTiles, detailRule);
   const waits = [];
 
   for (const candidate of candidateTiles) {
     const candidateBase = normalizeTile(candidate);
-    if ((baseCounts.get(candidateBase) ?? 0) >= getMaxTileCopies(candidateBase)) continue;
+    const canonicalCandidateBase = normalizeSprintBase(candidateBase, detailRule);
+    const maxCopies = canonicalCandidateBase === "flower" ? 1 : getMaxTileCopies(candidateBase);
+
+    if ((baseCounts.get(canonicalCandidateBase) ?? 0) >= maxCopies) continue;
+
     const nextTiles = [...baseTiles, candidate];
     if (isWinningByRule(nextTiles, mode, detailRule, candidateBase)) {
-      waits.push(candidateBase);
+      waits.push(canonicalCandidateBase === "flower" ? "spring" : candidateBase);
     }
   }
 

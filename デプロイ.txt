@@ -1,0 +1,4 @@
+cd C:\Games\my-vite-app
+git add .
+git commit -m "待ち判定修正_十三不塔スプリント"
+git push
