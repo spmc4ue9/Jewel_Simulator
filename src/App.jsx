@@ -810,7 +810,12 @@ function computeWaitTilesForRule(baseTiles, mode, detailRule, sortMode = "standa
   for (const candidate of candidateTiles) {
     const candidateBase = normalizeTile(candidate);
     const canonicalCandidateBase = normalizeSprintBase(candidateBase, detailRule);
-    const maxCopies = canonicalCandidateBase === "flower" ? 1 : getMaxTileCopies(candidateBase);
+    const maxCopies =
+      detailRule === "thirteen_sprint" && canonicalCandidateBase === "flower"
+        ? 4
+        : canonicalCandidateBase === "flower"
+          ? 1
+          : getMaxTileCopies(candidateBase);
 
     if ((baseCounts.get(canonicalCandidateBase) ?? 0) >= maxCopies) continue;
 
@@ -822,6 +827,56 @@ function computeWaitTilesForRule(baseTiles, mode, detailRule, sortMode = "standa
 
   return sortTileListForDisplay([...new Set(waits)], sortMode, mode);
 }
+
+function buildThirteenSprintGariSelections(gariTiles, pickCount) {
+  if (pickCount < 0) return [];
+  if (pickCount === 0) return [[]];
+  if (gariTiles.length < pickCount) return [];
+
+  const counts = new Map();
+  for (const tile of gariTiles) {
+    counts.set(tile, (counts.get(tile) ?? 0) + 1);
+  }
+
+  const entries = [...counts.entries()];
+  const selections = [];
+
+  function dfs(index, remaining, current) {
+    if (remaining === 0) {
+      selections.push([...current]);
+      return;
+    }
+    if (index >= entries.length) return;
+
+    const [tile, count] = entries[index];
+    const maxTake = Math.min(count, remaining);
+
+    for (let take = 0; take <= maxTake; take += 1) {
+      for (let i = 0; i < take; i += 1) current.push(tile);
+      dfs(index + 1, remaining - take, current);
+      for (let i = 0; i < take; i += 1) current.pop();
+    }
+  }
+
+  dfs(0, pickCount, []);
+  return selections;
+}
+
+function computeThirteenSprintWaits(baseVisibleTiles, gariTiles, sortMode = "standard") {
+  const requiredGariCount = 13 - baseVisibleTiles.length;
+  if (requiredGariCount < 0) return [];
+  if (requiredGariCount > gariTiles.length) return [];
+
+  const selections = buildThirteenSprintGariSelections(gariTiles, requiredGariCount);
+  const waits = [];
+
+  for (const selection of selections) {
+    waits.push(...computeWaitTilesForRule([...baseVisibleTiles, ...selection], "3p", "thirteen_sprint", sortMode));
+  }
+
+  return sortTileListForDisplay([...new Set(waits)], sortMode, "3p");
+}
+
 function countTiles(hand) {
   const counts = new Map();
   for (const tile of hand) {
@@ -829,6 +884,26 @@ function countTiles(hand) {
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   return counts;
+}
+
+function countAnkanTargets(hand, mode, detailRule) {
+  const counts = new Map();
+
+  for (const tile of hand) {
+    const base = normalizeTile(tile);
+    const key = tileToRuleKey(base, mode, detailRule) ?? base;
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  return counts;
+}
+
+function getAnkanDisplayLabel(tileKey, mode, detailRule) {
+  if (mode === "3p" && detailRule === "imaginary_chinitsu") {
+    const match = tileKey.match(/^n(\d)$/);
+    if (match) return `n${match[1]}`;
+  }
+  return tileLabel(tileKey);
 }
 
 function sortHand(hand, sortMode = "standard", gameMode = "4p") {
@@ -1049,13 +1124,24 @@ export default function App() {
   }, [sortedConcealedHand, game.drawnTile]);
 
   const concealedCounts = useMemo(() => countTiles(allTilesInHand), [allTilesInHand]);
+  const ankanTargetCounts = useMemo(
+    () => countAnkanTargets(allTilesInHand, config.mode, config.detailRule),
+    [allTilesInHand, config.mode, config.detailRule]
+  );
 
   const ankanCandidates = useMemo(() => {
-    return [...concealedCounts.entries()]
+    return [...ankanTargetCounts.entries()]
       .filter(([, count]) => count >= 4)
       .map(([tile]) => tile)
-      .sort((a, b) => tileSortKey(a, config.sortMode, config.mode) - tileSortKey(b, config.sortMode, config.mode));
-  }, [concealedCounts, config.sortMode, config.mode]);
+      .sort((a, b) => {
+        if (config.mode === "3p" && config.detailRule === "imaginary_chinitsu") {
+          const aNum = Number(a.replace("n", ""));
+          const bNum = Number(b.replace("n", ""));
+          return aNum - bNum;
+        }
+        return tileSortKey(a, config.sortMode, config.mode) - tileSortKey(b, config.sortMode, config.mode);
+      });
+  }, [ankanTargetCounts, config.mode, config.detailRule, config.sortMode]);
 
   const remainingLive = Math.max(0, game.liveWall.length - game.wallIndex);
   const remainingDead = 0;
@@ -1270,7 +1356,9 @@ export default function App() {
     const remain = [];
 
     for (const t of merged) {
-      if (removeLeft > 0 && normalizeTile(t) === tileType) {
+      const base = normalizeTile(t);
+      const targetKey = tileToRuleKey(base, config.mode, config.detailRule) ?? base;
+      if (removeLeft > 0 && targetKey === tileType) {
         removed.push(t);
         removeLeft -= 1;
       } else {
@@ -1322,9 +1410,12 @@ export default function App() {
 
     const combinedTiles = [...visibleTiles, ...gariTiles];
     const tileCount = combinedTiles.length;
+    const visibleTileCount = visibleTiles.length;
 
-    if (tileCount % 3 === 1) {
-      const waits = computeWaitTilesForRule(combinedTiles, config.mode, config.detailRule, config.sortMode);
+    if (visibleTileCount % 3 === 1) {
+      const waits = config.mode === "3p" && config.detailRule === "thirteen_sprint"
+        ? computeThirteenSprintWaits(visibleTiles, gariTiles, config.sortMode)
+        : computeWaitTilesForRule(combinedTiles, config.mode, config.detailRule, config.sortMode);
       setWaitCheckResult({
         type: "direct",
         waits,
@@ -1333,13 +1424,15 @@ export default function App() {
       return;
     }
 
-    if (tileCount % 3 === 2) {
+    if (visibleTileCount % 3 === 2) {
       const entries = [];
       const sortedVisible = sortTileListForDisplay(visibleTiles, config.sortMode, config.mode);
 
       sortedVisible.forEach((discardTile, index) => {
         const nextVisible = sortedVisible.filter((_, i) => i !== index);
-        const waits = computeWaitTilesForRule([...nextVisible, ...gariTiles], config.mode, config.detailRule, config.sortMode);
+        const waits = config.mode === "3p" && config.detailRule === "thirteen_sprint"
+          ? computeThirteenSprintWaits(nextVisible, gariTiles, config.sortMode)
+          : computeWaitTilesForRule([...nextVisible, ...gariTiles], config.mode, config.detailRule, config.sortMode);
         if (waits.length > 0) {
           const found = entries.find((entry) => entry.discard === normalizeTile(discardTile));
           if (found) {
@@ -1578,7 +1671,7 @@ export default function App() {
               )}
               {ankanCandidates.map((tile) => (
                 <button key={tile} type="button" onClick={() => handleAnkan(tile)}>
-                  {tileLabel(tile)} を暗槓
+                  {getAnkanDisplayLabel(tile, config.mode, config.detailRule)} を暗槓
                 </button>
               ))}
             </div>
